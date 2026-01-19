@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header">
+      <h1>Manage cache</h1>
+      <p>Refresh Gmail data in the background and run rules on the cached mail.</p>
+    </div>
+    <div class="panel-body">
+      <div class="refresh-status refresh-status-top" id="refresh-status">
+        <strong>Status:</strong>
+        <span id="refresh-state">{{ refresh_state.status }}</span>
+        <span class="refresh-detail" id="refresh-detail">
+          {% if refresh_state.running %}
+            Fetched {{ refresh_state.fetched }} of {{ refresh_state.total_expected }}.
+          {% elif refresh_state.status == "completed" %}
+            Cached {{ refresh_state.total_cached }} emails.
+          {% elif refresh_state.status == "failed" %}
+            {{ refresh_state.error }}
+          {% endif %}
+        </span>
+      </div>
+      <div class="email-toolbar">
+        <form class="toolbar-form" id="refresh-form">
+          <label>
+            <span>Query</span>
+            <input type="text" name="query" placeholder="from:news@example.com">
+          </label>
+          <label>
+            <span>Mailbox</span>
+            <select name="mailbox">
+              <option value="inbox">Inbox</option>
+              <option value="sent">Sent</option>
+              <option value="all" selected>Inbox + Sent</option>
+            </select>
+          </label>
+          <label>
+            <span>Max results</span>
+            <input type="number" name="max_results" value="10000" min="0" placeholder="0 for all">
+          </label>
+          <div class="action-row">
+            <button class="btn" type="submit" id="refresh-button">Start background refresh</button>
+          </div>
+        </form>
+        <div class="toolbar-actions">
+          <button class="btn btn-muted" type="button" id="clear-cache-button">Clear cache</button>
+        </div>
+      </div>
+
+      {% if run_summary %}
+        <div class="run-summary">
+          <strong>{{ run_summary.mode | upper }} run:</strong>
+          Matched {{ run_summary.matched }} of {{ run_summary.total }} cached emails.
+        </div>
+      {% endif %}
+
+      {% if run_results %}
+        <div class="run-results">
+          <h2>Run results (top 200)</h2>
+          <div class="table-wrap">
+            <table class="table table-compact">
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th>Rule</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for plan in run_results %}
+                  <tr>
+                    <td>{{ plan.email_subject }}</td>
+                    <td>{{ plan.matched_rule }}</td>
+                    <td>{{ plan.actions | tojson }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+  <script src="{{ url_for('static', filename='manage.js') }}"></script>
+  <script src="{{ url_for('static', filename='manage-extra.js') }}"></script>
+{% endblock %}

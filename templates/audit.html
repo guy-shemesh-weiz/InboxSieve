@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header">
+      <h1>Audit log</h1>
+      <p>Recent rule evaluations and actions.</p>
+    </div>
+    <div class="panel-body">
+      {% if entries %}
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Subject</th>
+              <th>Rule</th>
+              <th>Actions</th>
+              <th>Dry run</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for entry in entries %}
+              <tr>
+                <td>{{ entry.timestamp }}</td>
+                <td>{{ entry.email_subject }}</td>
+                <td>{{ entry.matched_rule }}</td>
+                <td>
+                  {% if entry.actions %}
+                    {{ entry.actions | tojson }}
+                  {% else %}
+                    None
+                  {% endif %}
+                </td>
+                <td>{{ entry.dry_run }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <div class="empty-state">No audit entries found.</div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

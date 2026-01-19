@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header">
+      <h1>Preview</h1>
+      <p>Browse cached metadata and run rules on what’s loaded.</p>
+    </div>
+    <div class="panel-body">
+      <div class="email-toolbar">
+        <div class="toolbar-actions">
+          <form action="{{ url_for('run_rules') }}" method="post">
+            <input type="hidden" name="mode" value="dry">
+            <button class="btn btn-muted" type="submit">Dry run rules</button>
+          </form>
+          <form action="{{ url_for('run_rules') }}" method="post">
+            <input type="hidden" name="mode" value="apply">
+            <button class="btn" type="submit">Apply rules</button>
+          </form>
+        </div>
+      </div>
+      {% if run_summary %}
+        <div class="run-summary">
+          <strong>{{ run_summary.mode | upper }} run:</strong>
+          Matched {{ run_summary.matched }} of {{ run_summary.total }} cached emails.
+        </div>
+      {% endif %}
+
+      {% if run_stats %}
+        <div class="run-results">
+          <h2>Rule stats</h2>
+          <div class="table-wrap">
+            <table class="table table-compact table-fixed">
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>Count</th>
+                  <th>Percent</th>
+                  <th>Size</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in run_stats %}
+                  <tr>
+                    <td>{{ row.rule }}</td>
+                    <td>{{ row.count }}</td>
+                    <td>{{ "%.1f"|format(row.percent) }}%</td>
+                    <td>{{ (row.size_bytes / 1024 / 1024)|round(2) }} MB</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+      {% if run_results %}
+        <div class="run-results">
+          <h2>Run results (top 200)</h2>
+          <div class="table-wrap">
+            <table class="table table-compact table-fixed">
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th>Rule</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for plan in run_results %}
+                  <tr>
+                    <td>{{ plan.email_subject }}</td>
+                    <td>{{ plan.matched_rule }}</td>
+                    <td>{{ plan.actions | tojson }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

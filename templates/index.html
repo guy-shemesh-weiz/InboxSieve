@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h1>Rules</h1>
+        <p>Define simple conditions and actions. First match wins.</p>
+      </div>
+      <a class="btn btn-muted" href="{{ url_for('index') }}">Refresh list</a>
+    </div>
+
+    <div class="panel-body">
+      {% if rules %}
+        <table class="table" id="rules-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Conditions</th>
+              <th>Actions</th>
+              <th></th>
+            </tr>
+          </thead>
+          {% include "rules_table_body.html" %}
+        </table>
+      {% else %}
+        <div class="empty-state">No rules yet. Add one below.</div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2>Add rule</h2>
+      <p>Keep it tight: one clear intent per rule.</p>
+    </div>
+    <div class="preview-panel">
+      <div class="preview-text">
+        <h3>Rule impact</h3>
+        <p>As you add conditions, the chart shows how many cached emails remain.</p>
+        <div class="preview-counts">
+          <div><span>Total</span><strong id="count-total">0</strong></div>
+          <div><span>Matched</span><strong id="count-matched">0</strong></div>
+          <div><span>Remaining</span><strong id="count-remaining">0</strong></div>
+        </div>
+        <div class="preview-controls">
+          <label>
+            <span>Break down by</span>
+            <select id="criteria-select">
+              <option value="from">Sender domain</option>
+              <option value="sender">Sender</option>
+              <option value="has_label">Label</option>
+              <option value="to">Recipient domain</option>
+              <option value="recipient">Recipient</option>
+              <option value="size_bucket">Size buckets</option>
+            </select>
+          </label>
+          <label>
+            <span>Legend metric</span>
+            <select id="legend-metric">
+              <option value="count">Count</option>
+              <option value="percent">Percent</option>
+              <option value="size">Size</option>
+            </select>
+          </label>
+        </div>
+        <ul class="preview-steps" id="preview-steps"></ul>
+        <ul class="preview-legend" id="preview-legend"></ul>
+      </div>
+      <div class="preview-chart">
+        <canvas id="rule-impact-chart" width="260" height="260"></canvas>
+      </div>
+    </div>
+    <form class="form" action="{{ url_for('add_rule') }}" method="post" id="rule-form">
+      <div class="grid">
+        <label>
+          <span>Rule name</span>
+          <input type="text" name="rule_name" placeholder="Subscriptions cleanup" value="{{ form_data.get('rule_name', '') }}">
+        </label>
+        <label>
+          <span>From</span>
+          <input type="text" name="cond_from" placeholder="regex:noreply|no-reply" value="{{ form_data.get('cond_from', '') }}">
+        </label>
+        <label>
+          <span>Subject</span>
+          <input type="text" name="cond_subject" placeholder="regex:invoice|receipt" value="{{ form_data.get('cond_subject', '') }}">
+        </label>
+        <label>
+          <span>To</span>
+          <input type="text" name="cond_to" placeholder="me@example.com" value="{{ form_data.get('cond_to', '') }}">
+        </label>
+        <label>
+          <span>Body contains</span>
+          <input type="text" name="cond_body" placeholder="thank you" value="{{ form_data.get('cond_body', '') }}">
+        </label>
+        <label>
+          <span>Has label</span>
+          <input type="text" name="cond_label" placeholder="Work" value="{{ form_data.get('cond_label', '') }}">
+        </label>
+        <label>
+          <span>Exclude label</span>
+          <input type="text" name="cond_exclude" placeholder="Archive" value="{{ form_data.get('cond_exclude', '') }}">
+        </label>
+        <label>
+          <span>Mailbox</span>
+          <select name="cond_mailbox">
+            <option value="any" {% if form_data.get('cond_mailbox') in [None, '', 'any'] %}selected{% endif %}>Any</option>
+            <option value="INBOX" {% if form_data.get('cond_mailbox') == 'INBOX' %}selected{% endif %}>Inbox</option>
+            <option value="SENT" {% if form_data.get('cond_mailbox') == 'SENT' %}selected{% endif %}>Sent</option>
+          </select>
+        </label>
+        <label>
+          <span>Size min (KB)</span>
+          <input type="number" name="cond_size_min" min="0" value="{{ form_data.get('cond_size_min', '') }}">
+        </label>
+        <label>
+          <span>Size max (KB)</span>
+          <input type="number" name="cond_size_max" min="0" value="{{ form_data.get('cond_size_max', '') }}">
+        </label>
+        <label>
+          <span>Labels (comma-separated)</span>
+          <input type="text" name="action_labels" id="action-labels" placeholder="Finance, Receipts, Work" value="{{ form_data.get('action_labels', '') }}">
+          <div class="chip-row" id="labels-chips"></div>
+        </label>
+      </div>
+
+      <div class="actions">
+        <label class="check">
+          <input type="checkbox" name="action_archive" {% if form_data.get('action_archive') %}checked{% endif %}>
+          <span>Archive</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="action_read" {% if form_data.get('action_read') %}checked{% endif %}>
+          <span>Mark read</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="action_download" {% if form_data.get('action_download') %}checked{% endif %}>
+          <span>Download</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="action_delete" id="action-delete" {% if form_data.get('action_delete') %}checked{% endif %}>
+          <span>Trash</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="action_spam" id="action-spam" {% if form_data.get('action_spam') %}checked{% endif %}>
+          <span>Spam</span>
+        </label>
+        <div class="action-buttons">
+          <button class="btn btn-muted" type="button" id="rule-clear">Clear</button>
+          <button class="btn" type="submit">Save rule</button>
+        </div>
+      </div>
+    </form>
+  </section>
+  <script src="{{ url_for('static', filename='rules.js') }}"></script>
+{% endblock %}

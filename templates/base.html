@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>InboxSieve</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand brand-link" href="{{ url_for('index') }}">
+        <span class="brand-mark">InboxSieve</span>
+        <span class="brand-sub">Slim Gmail rules console</span>
+      </a>
+      <nav class="nav">
+        <a href="{{ url_for('index') }}">Rules</a>
+        <a href="{{ url_for('emails') }}">Preview</a>
+        <a href="{{ url_for('manage') }}">Manage</a>
+        <a href="{{ url_for('audit') }}">Audit</a>
+      </nav>
+    </header>
+    <div class="global-refresh" id="global-refresh">
+      <strong>Status:</strong>
+      <span id="global-refresh-state">{{ global_refresh_state.status }}</span>
+      <span class="refresh-detail" id="global-refresh-detail">
+        {% if global_refresh_state.running %}
+          Fetched {{ global_refresh_state.fetched }} of {{ global_refresh_state.total_expected }}.
+        {% elif global_refresh_state.status == "completed" %}
+          Cached {{ global_refresh_state.total_cached }} emails.
+        {% elif global_refresh_state.status == "failed" %}
+          {{ global_refresh_state.error }}
+        {% elif global_refresh_state.status == "cancelled" %}
+          Cancelled.
+        {% endif %}
+      </span>
+      <button class="btn btn-muted" type="button" id="global-refresh-stop" {% if not global_refresh_state.running %}style="display:none"{% endif %}>Stop refresh</button>
+    </div>
+
+    <main class="page">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <div class="flash-stack">
+            {% for category, message in messages %}
+              <div class="flash flash-{{ category }}">{{ message }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+    <script src="{{ url_for('static', filename='status.js') }}"></script>
+  </body>
+</html>

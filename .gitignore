@@ -1,0 +1,19 @@
+# Bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.venv/
+
+# Test and tool artifacts
+.pytest_cache/
+.coverage
+coverage.xml
+
+# OS
+.DS_Store
+
+# Local data/cache
+downloads/
+config/

@@ -1,31 +1,61 @@
 # InboxSieve
 
-InboxSieve is a lightweight Gmail organizer that turns Gmail labels into folder-like workflows. It helps you automatically categorize, prioritize, and archive email using flexible rules beyond what Gmail’s built-in filters conveniently support, while keeping everything searchable in Gmail.
+InboxSieve is a lightweight Gmail organizer with a slim web UI and Python backend. It pulls only email metadata by default, lets you preview rule impact safely, and applies changes to Gmail when you are ready.
 
-## Why this exists
+## What it does
 
-Gmail doesn’t have real folders, only labels. While Gmail filters are useful, they become limiting when you want:
-- More expressive matching logic (multiple conditions, regex-like behavior)
-- Consistent, hierarchical label conventions that feel like folders
-- “Smart folders” that behave like saved views
-- Bulk re-labeling of historical email using the same rules as new mail
-- A safe way to preview rules before they affect your inbox
+- Caches Gmail metadata locally (IDs, participants, subject, labels, size, date) and auto-starts a background refresh on launch.
+- Live status bar shows background fetch progress; you can stop, restart, or clear the cache.
+- Interactive pie/filters to explore cached email (sender, recipient, label, mailbox, size buckets).
+- Rule builder with multiple conditions and actions; ordering controls with refresh to keep the list in sync.
+- Dry-run preview with per-rule stats (count/percent/bytes) before applying.
+- Actions: label, archive, mark read, download, trash (move to Gmail Trash), spam (move to Spam). Trash and Spam are mutually exclusive.
+- Rule data stored in `config/rules.yaml`; cached metadata stored in `config/emails.parquet`; actions logged to `config/audit.log`.
 
-InboxSieve acts as a transparent rules engine on top of Gmail.
+## Setup
 
-## Features
+1) Create and activate a virtualenv (recommended):
+```bash
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
 
-- Rule-based labeling using sender, subject, recipients, and keywords
-- Auto-archive workflows with exception handling
-- Folder-like label presets (Finance, School, Work, Receipts, Subscriptions)
-- Dry-run mode to preview changes
-- Backfill mode for historical email
-- Idempotent operations to prevent duplicate labels
-- Audit logs explaining what changed and why
+2) Add Gmail API credentials:
+- Place `credentials.json` under `config/`.
+- The first run will create `config/token.pickle` after consent. Use Gmail scopes that allow modify/trash/spam if you plan to apply rules.
 
-## How it works
+See [INSTALL.md](INSTALL.md) for Google Cloud setup details.
 
-1. InboxSieve reads email metadata from the Gmail API.
-2. Configured rules are evaluated in order.
-3. An action plan is generated for each message.
-4. Actions are either printed (dry-run) or applied to Gmail.
+## Running the app
+
+```bash
+source venv/bin/activate
+python gui_main.py  # opens http://127.0.0.1:5000 by default
+```
+
+Environment:
+- `INBOXSIEVE_HOST` and `INBOXSIEVE_PORT` override the listen address/port.
+
+On startup InboxSieve begins a background metadata refresh (Inbox + Sent, all results). You can change the query/mailbox/max results and restart or stop the refresh from **Manage**.
+
+## Using the UI
+
+- **Manage**: Start/stop background refresh, watch live progress, clear cache (forces a full pull next run).
+- **Preview**: Browse cached metadata, run rules in dry or apply mode, and see per-rule stats (counts/percent/bytes). The global status bar remains visible while refreshing.
+- **Rules**: Create/edit rule conditions (from/to/subject/labels/mailbox/size buckets), choose a single legend metric for the pie, and pick actions (label/archive/mark read/download/trash/spam). Labels are comma-separated chips. Use the refresh button to reload ordering/state.
+
+Only matched messages fetch full content when an action needs it; metadata pulls remain fast and incremental, and cached messages are reused.
+
+## Tests
+
+```bash
+source venv/bin/activate
+pytest -q
+```
+
+## Notes
+
+- Clearing cache removes local metadata; start a refresh afterward to repopulate.
+- The app writes download attachments and message bodies to `downloads/`.
+- If you see Gmail permission errors, re-authorize with scopes that include modify/trash/spam. Test with dry-run first when adjusting scopes.***

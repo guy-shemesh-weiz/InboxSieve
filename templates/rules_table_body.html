@@ -1,0 +1,24 @@
+<tbody id="rules-table-body">
+  {% for rule in rules %}
+    <tr>
+      <td>{{ rule.name }}</td>
+      <td>{{ rule.conditions }}</td>
+      <td>{{ rule.actions }}</td>
+      <td>
+        <div class="rule-actions">
+          <form class="rule-action" action="{{ url_for('move_rule', rule_index=rule.index) }}" method="post">
+            <input type="hidden" name="direction" value="up">
+            <button class="btn btn-muted" type="submit" {% if loop.first %}disabled{% endif %}>▲</button>
+          </form>
+          <form class="rule-action" action="{{ url_for('move_rule', rule_index=rule.index) }}" method="post">
+            <input type="hidden" name="direction" value="down">
+            <button class="btn btn-muted" type="submit" {% if loop.last %}disabled{% endif %}>▼</button>
+          </form>
+          <form class="rule-action rule-delete" action="{{ url_for('delete_rule', rule_index=rule.index) }}" method="post">
+            <button class="btn btn-muted" type="submit">Trash</button>
+          </form>
+        </div>
+      </td>
+    </tr>
+  {% endfor %}
+</tbody>
