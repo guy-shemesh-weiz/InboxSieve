@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>InboxSieve</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='/favicon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}">
   </head>
   <body>
     <header class="site-header">
@@ -13,27 +14,56 @@
         <span class="brand-sub">Slim Gmail rules console</span>
       </a>
       <nav class="nav">
-        <a href="{{ url_for('index') }}">Rules</a>
-        <a href="{{ url_for('emails') }}">Preview</a>
-        <a href="{{ url_for('manage') }}">Manage</a>
-        <a href="{{ url_for('audit') }}">Audit</a>
+        {% if request.endpoint != 'login' %}
+          <a href="{{ url_for('index') }}">Rules</a>
+          <a href="{{ url_for('emails') }}">Run Rules</a>
+          <a href="{{ url_for('manage') }}">Manage</a>
+          <a href="{{ url_for('audit') }}">Audit</a>
+          <a href="{{ url_for('logout') }}" style="border-color: #e1e4e0; color: var(--muted);">Logout</a>
+        {% endif %}
       </nav>
     </header>
-    <div class="global-refresh" id="global-refresh">
-      <strong>Status:</strong>
-      <span id="global-refresh-state">{{ global_refresh_state.status }}</span>
-      <span class="refresh-detail" id="global-refresh-detail">
-        {% if global_refresh_state.running %}
-          Fetched {{ global_refresh_state.fetched }} of {{ global_refresh_state.total_expected }}.
-        {% elif global_refresh_state.status == "completed" %}
-          Cached {{ global_refresh_state.total_cached }} emails.
-        {% elif global_refresh_state.status == "failed" %}
-          {{ global_refresh_state.error }}
-        {% elif global_refresh_state.status == "cancelled" %}
-          Cancelled.
+    {% set active_state = global_refresh_state %}
+    {% set active_type = "refresh" %}
+    {% if global_run_state.running %}
+      {% set active_state = global_run_state %}
+      {% set active_type = "run" %}
+    {% elif global_refresh_state.running %}
+      {% set active_state = global_refresh_state %}
+      {% set active_type = "refresh" %}
+    {% elif global_run_state.status != "idle" %}
+      {% set active_state = global_run_state %}
+      {% set active_type = "run" %}
+    {% endif %}
+    <div class="global-status" id="global-status">
+      <strong id="global-status-label">
+        {% if active_type == "run" %}Applying rules{% else %}Fetching emails{% endif %}
+      </strong>
+      <span id="global-status-state">{{ active_state.status }}</span>
+      <span class="refresh-detail" id="global-status-detail">
+        {% if active_type == "run" %}
+          {% if active_state.running %}
+            Processed {{ active_state.processed }} of {{ active_state.total }} ({{ active_state.success }} ok, {{ active_state.failed }} fail). {{ active_state.current_action }}
+          {% elif active_state.status == "completed" %}
+            Completed: {{ active_state.success }} success, {{ active_state.failed }} failed.
+          {% elif active_state.status == "failed" %}
+            Error: {{ active_state.error }}
+          {% elif active_state.status == "cancelled" %}
+            Cancelled.
+          {% endif %}
+        {% else %}
+          {% if active_state.running %}
+            Fetched {{ active_state.fetched }} of {{ active_state.total_expected }}.
+          {% elif active_state.status == "completed" %}
+            Cached {{ active_state.total_cached }} emails.
+          {% elif active_state.status == "failed" %}
+            {{ active_state.error }}
+          {% elif active_state.status == "cancelled" %}
+            Cancelled.
+          {% endif %}
         {% endif %}
       </span>
-      <button class="btn btn-muted" type="button" id="global-refresh-stop" {% if not global_refresh_state.running %}style="display:none"{% endif %}>Stop refresh</button>
+      <button class="btn btn-muted" type="button" id="global-status-abort" {% if not active_state.running %}style="display:none"{% endif %}>Abort</button>
     </div>
 
     <main class="page">
@@ -49,6 +79,6 @@
 
       {% block content %}{% endblock %}
     </main>
-    <script src="{{ url_for('static', filename='status.js') }}"></script>
+    <script src="{{ url_for('static', path='status.js') }}"></script>
   </body>
 </html>

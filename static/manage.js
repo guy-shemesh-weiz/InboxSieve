@@ -18,8 +18,8 @@
     refreshButton.textContent = running ? "Stop refresh" : "Start background refresh";
   };
 
-  const updateStatus = (state) => {
-    currentState = state;
+  const updateStatus = (state = {}) => {
+    currentState = state || {};
     statusEl.textContent = state.status || "idle";
     if (state.status === "running") {
       const fetched = state.fetched || 0;
@@ -32,6 +32,9 @@
     } else if (state.status === "failed") {
       detailEl.textContent = state.error || "Failed.";
       setButtonState(false);
+    } else if (state.status === "cancelled") {
+      detailEl.textContent = "Cancelled.";
+      setButtonState(false);
     } else {
       detailEl.textContent = "";
       setButtonState(false);
@@ -41,16 +44,19 @@
   const pollStatus = () => {
     fetch("/emails/status")
       .then((res) => res.json())
-      .then((state) => updateStatus(state))
+      .then((payload) => updateStatus(payload.refresh || payload))
       .catch(() => {});
   };
 
   refreshForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (refreshButton && refreshButton.dataset.mode === "stop") {
+      if (!window.confirm("Abort the current fetch? Progress so far will stay cached.")) {
+        return;
+      }
       fetch("/emails/stop", { method: "POST" })
         .then((res) => res.json())
-        .then((state) => updateStatus(state))
+        .then((state) => updateStatus(state.refresh || state))
         .catch(() => {});
       return;
     }
@@ -60,11 +66,14 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.fromEntries(formData.entries())),
     })
-      .then((res) => res.json())
-      .then((payload) => {
-        if (payload.state) {
-          updateStatus(payload.state);
+      .then(async (res) => {
+        const payload = await res.json();
+        if (!res.ok || payload.ok === false) {
+          alert(payload.message || "Unable to start refresh right now.");
+          setButtonState(false);
+          return;
         }
+        updateStatus(payload.state || payload.refresh || payload);
       })
       .catch(() => {});
   });

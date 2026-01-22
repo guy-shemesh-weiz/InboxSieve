@@ -41,7 +41,8 @@
   let lastTotal = 0;
   let lastBuckets = [];
 
-  const palette = ["#1f6f5c", "#438d70", "#64a384", "#8bb899", "#b2cdae", "#d9e3c5", "#cfd7d1"];
+  // Dynamic color generation for distinct categories
+  const getColor = (i) => `hsl(${(i * 137.508) % 360}, 60%, 45%)`;
 
   const drawPie = (buckets, total) => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -63,8 +64,10 @@
     buckets.forEach((bucket, index) => {
       const angle = (bucket.count / total) * Math.PI * 2;
       const endAngle = startAngle + angle;
+      const sliceColor = getColor(index);
+      
       ctx.beginPath();
-      ctx.fillStyle = palette[index % palette.length];
+      ctx.fillStyle = sliceColor;
       ctx.moveTo(centerX, centerY);
       ctx.arc(centerX, centerY, radius, startAngle - Math.PI / 2, endAngle - Math.PI / 2);
       ctx.closePath();
@@ -73,7 +76,7 @@
         startAngle,
         endAngle,
         bucket,
-        color: palette[index % palette.length],
+        color: sliceColor,
       });
       startAngle = endAngle;
     });
@@ -115,6 +118,34 @@
     if (!buckets.length) {
       return;
     }
+    
+    // Determine currently selected values for highlighting
+    let selectedValues = [];
+    if (criteriaSelect) {
+        const criterion = criteriaSelect.value;
+        const fieldMap = {
+          from: "cond_from",
+          sender: "cond_from",
+          to: "cond_to",
+          recipient: "cond_to",
+          subject: "cond_subject",
+          has_label: "cond_label",
+          size_bucket: null,
+        };
+        const fieldName = fieldMap[criterion];
+        if (fieldName) {
+            const input = form.querySelector(`[name="${fieldName}"]`);
+            if (input) {
+                const val = input.value.trim();
+                if (val.startsWith("regex:(") && val.endsWith(")")) {
+                    selectedValues = val.substring(7, val.length - 1).split("|");
+                } else if (val) {
+                    selectedValues = [val];
+                }
+            }
+        }
+    }
+
     buckets.forEach((bucket) => {
       const li = document.createElement("li");
       const swatch = document.createElement("span");
@@ -134,8 +165,12 @@
       }
       text.textContent = labelText;
       li.appendChild(text);
+      
       if (bucket.selectable) {
         li.classList.add("is-selectable");
+        if (selectedValues.includes(bucket.value)) {
+            li.classList.add("is-selected");
+        }
         li.addEventListener("click", () => selectBucket(bucket));
       }
       legendEl.appendChild(li);
@@ -152,6 +187,7 @@
       sender: "cond_from",
       to: "cond_to",
       recipient: "cond_to",
+      subject: "cond_subject",
       has_label: "cond_label",
       size_bucket: null,
     };
@@ -184,11 +220,49 @@
       schedulePreview();
       return;
     }
+    
     const fieldName = fieldMap[criterion];
     if (!fieldName) return;
     const input = form.querySelector(`[name="${fieldName}"]`);
     if (!input) return;
-    input.value = bucket.value;
+    
+    // Multi-select logic (OR)
+    const currentValue = input.value.trim();
+    let values = [];
+    
+    if (currentValue.startsWith("regex:(") && currentValue.endsWith(")")) {
+        // Parse existing regex group: regex:(a|b|c)
+        const inner = currentValue.substring(7, currentValue.length - 1);
+        values = inner.split("|");
+    } else if (currentValue) {
+        // Single value or manual regex
+        if (currentValue.startsWith("regex:")) {
+             // User typed complex regex manually, assume overwrite
+             input.value = bucket.value; 
+             schedulePreview();
+             return;
+        } else {
+            values = [currentValue];
+        }
+    }
+    
+    // Toggle value
+    const valIndex = values.indexOf(bucket.value);
+    if (valIndex >= 0) {
+        values.splice(valIndex, 1);
+    } else {
+        values.push(bucket.value);
+    }
+    
+    // Reconstruct input value
+    if (values.length === 0) {
+        input.value = "";
+    } else if (values.length === 1) {
+        input.value = values[0];
+    } else {
+        input.value = `regex:(${values.join("|")})`;
+    }
+    
     schedulePreview();
   };
 
@@ -225,16 +299,37 @@
       return;
     }
     const criterion = criteriaSelect.value;
+    
+    const fieldMap = {
+      from: "cond_from",
+      sender: "cond_from",
+      to: "cond_to",
+      recipient: "cond_to",
+      subject: "cond_subject",
+      has_label: "cond_label",
+      size_bucket: null,
+    };
+    
+    const fieldName = fieldMap[criterion];
+    let filteredConditions = conditions;
+    
+    if (fieldName) {
+        const entry = conditionMap.find(e => e.name === fieldName);
+        if (entry) {
+            filteredConditions = conditions.filter(c => c.type !== entry.type);
+        }
+    }
+
     fetch("/api/pie_breakdown", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conditions, criterion }),
+      body: JSON.stringify({ conditions: filteredConditions, criterion }),
     })
       .then((res) => res.json())
       .then((data) => {
         const buckets = (data.buckets || []).map((bucket, index) => ({
           ...bucket,
-          color: palette[index % palette.length],
+          color: getColor(index),
         }));
         lastBuckets = buckets;
         drawPie(buckets, data.total || 0);
@@ -356,4 +451,222 @@
     }
   }, 5000);
   updatePreview();
+
+  // AI Creator Logic
+  const aiPrompt = document.getElementById("ai-prompt");
+  const aiApiKeyInput = document.getElementById("ai-api-key");
+  const aiGenerateBtn = document.getElementById("ai-generate-btn");
+  const aiResults = document.getElementById("ai-results");
+  const aiSuggestionsBody = document.getElementById("ai-suggestions-body");
+  const aiAddSelectedBtn = document.getElementById("ai-add-selected-btn");
+  const aiLoading = document.getElementById("ai-loading");
+  const aiError = document.getElementById("ai-error");
+  const aiMetricSelect = document.getElementById("ai-metric-select");
+
+  let currentSuggestions = [];
+
+  if (aiGenerateBtn) {
+    aiGenerateBtn.addEventListener("click", () => {
+      const prompt = aiPrompt.value.trim();
+      const apiKey = aiApiKeyInput ? aiApiKeyInput.value.trim() : null;
+      
+      if (!prompt) return;
+
+      aiLoading.style.display = "block";
+      aiResults.style.display = "none";
+      aiError.style.display = "none";
+      aiGenerateBtn.disabled = true;
+
+      fetch("/api/ai_suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+            criteria: prompt,
+            api_key: apiKey
+        }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          aiLoading.style.display = "none";
+          aiGenerateBtn.disabled = false;
+          if (data.error) {
+            aiError.textContent = data.error;
+            aiError.style.display = "block";
+            return;
+          }
+          currentSuggestions = data.suggestions || [];
+          renderAiSuggestions();
+          aiResults.style.display = "block";
+        })
+        .catch((err) => {
+          aiLoading.style.display = "none";
+          aiGenerateBtn.disabled = false;
+          aiError.textContent = "Failed to reach server.";
+          aiError.style.display = "block";
+        });
+    });
+
+    if (aiMetricSelect) {
+        aiMetricSelect.addEventListener("change", renderAiSuggestions);
+    }
+
+    aiAddSelectedBtn.addEventListener("click", () => {
+       const selectedIndices = Array.from(document.querySelectorAll(".ai-rule-checkbox:checked"))
+            .map(cb => parseInt(cb.dataset.index));
+       
+       if (selectedIndices.length === 0) return;
+
+       const rulesToAdd = selectedIndices.map(idx => {
+           // We only need rule definition, not the stats
+           return currentSuggestions[idx].rule; 
+       });
+
+       // We need to add rules one by one or in batch. 
+       // Existing backend /rules endpoint adds one rule via FORM.
+       // It's better to add a bulk endpoint or just loop fetch calls.
+       // Let's loop fetch calls to existing /rules form endpoint? No, that expects form data.
+       // We should probably add a JSON endpoint for adding rules or just populate the form?
+       // Populating the form only works for 1 rule. The user wants to add "selected rules" (plural).
+       // So I should modify the backend to accept JSON for adding a rule, or add a new endpoint.
+       // For now, let's just create a new endpoint /api/rules/add_batch or modify POST /rules to accept JSON.
+       // Actually, I can't modify backend in this specific file change. 
+       // I'll assume I can add a loop of requests to a new JSON endpoint I'll add next.
+       
+       fetch("/api/rules/batch_add", {
+           method: "POST",
+           headers: { "Content-Type": "application/json" },
+           body: JSON.stringify({ rules: rulesToAdd })
+       }).then(res => {
+           if (res.ok) {
+               window.location.reload();
+           } else {
+               alert("Failed to add rules");
+           }
+       });
+    });
+  }
+
+  function renderAiSuggestions() {
+      aiSuggestionsBody.innerHTML = "";
+      const metric = aiMetricSelect ? aiMetricSelect.value : "count";
+      
+      currentSuggestions.forEach((item, index) => {
+          const rule = item.rule;
+          const stats = item.stats;
+          
+          const tr = document.createElement("tr");
+          
+          let impactText = "";
+          if (metric === "bytes") {
+              impactText = formatSize(stats.bytes);
+          } else if (metric === "percent") {
+              impactText = stats.percent.toFixed(1) + "%";
+          } else {
+              impactText = stats.count + " emails";
+          }
+
+          // Format conditions/actions for display
+          const conditionsStr = Object.entries(rule.conditions)
+            .map(([k, v]) => `${k}: ${v}`).join(", ");
+          const actionsStr = rule.actions
+            .map(a => a.value ? `${a.type}: ${a.value}` : a.type).join(", ");
+
+          tr.innerHTML = `
+            <td><input type="checkbox" class="ai-rule-checkbox" data-index="${index}"></td>
+            <td><strong>${rule.name}</strong></td>
+            <td>
+                <div style="font-size: 0.85em; color: #555;">When: ${conditionsStr}</div>
+                <div style="font-size: 0.85em; color: #1f6f5c;">Do: ${actionsStr}</div>
+            </td>
+            <td>${impactText}</td>
+          `;
+          aiSuggestionsBody.appendChild(tr);
+      });
+  }
+
+  // Edit Rule Logic
+  const editButtons = document.querySelectorAll(".rule-edit-btn");
+  const editIndexInput = document.getElementById("edit-rule-index");
+  const formSubmitBtn = form.querySelector("button[type=submit]");
+
+  editButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+          const ruleData = JSON.parse(btn.dataset.rule);
+          const index = btn.dataset.index;
+          
+          // Reset form first
+          form.reset();
+          
+          // Set Edit Mode
+          if (editIndexInput) editIndexInput.value = index;
+          if (formSubmitBtn) formSubmitBtn.textContent = "Update Rule";
+          
+          // Populate Name
+          const nameInput = form.querySelector('input[name="rule_name"]');
+          if (nameInput) nameInput.value = ruleData.name;
+          
+          // Populate Conditions
+          const condMap = {
+              "from": "cond_from",
+              "subject": "cond_subject",
+              "to": "cond_to",
+              "body_contains": "cond_body",
+              "has_label": "cond_label",
+              "exclude_label": "cond_exclude",
+              "mailbox": "cond_mailbox",
+              "size_min": "cond_size_min",
+              "size_max": "cond_size_max"
+          };
+          
+          Object.entries(ruleData.conditions).forEach(([key, val]) => {
+              const fieldName = condMap[key];
+              if (fieldName) {
+                  const input = form.querySelector(`[name="${fieldName}"]`);
+                  if (input) {
+                      if (key === "size_min" || key === "size_max") {
+                          input.value = Math.round(val / 1024); // Convert bytes to KB
+                      } else {
+                          input.value = val;
+                      }
+                  }
+              }
+          });
+          
+          // Populate Actions
+          // Clear checkboxes
+          form.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+          
+          // Handle labels special case
+          let labels = [];
+          ruleData.actions.forEach(action => {
+              if (action.type === "label") {
+                  labels.push(action.value);
+              } else {
+                  const cbName = `action_${action.type === "mark_read" ? "read" : (action.type === "delete" ? "delete" : action.type)}`;
+                  const cb = form.querySelector(`[name="${cbName}"]`);
+                  if (cb) cb.checked = true;
+              }
+          });
+          
+          if (labelsInput) {
+              labelsInput.value = labels.join(", ");
+              renderLabelChips();
+          }
+          
+          // Refresh UI
+          schedulePreview();
+          form.scrollIntoView({ behavior: "smooth" });
+      });
+  });
+  
+  if (clearButton) {
+      // Enhance clear button to reset edit mode
+      const originalClear = clearButton.onclick;
+      clearButton.addEventListener("click", () => {
+          if (editIndexInput) editIndexInput.value = "-1";
+          if (formSubmitBtn) formSubmitBtn.textContent = "Save rule";
+      });
+  }
+
 })();
+

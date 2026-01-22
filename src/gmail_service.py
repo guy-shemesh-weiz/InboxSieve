@@ -6,12 +6,14 @@ Handles OAuth2 authentication and Gmail API interactions.
 import os
 import pickle
 from typing import List, Optional, Dict, Any
+import logging
 from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient import discovery
 
 from src.rule_engine import EmailMetadata
+
+logger = logging.getLogger(__name__)
 
 
 class GmailService:
@@ -102,8 +104,8 @@ class GmailService:
                 if not page_token:
                     return
             
-        except Exception as e:
-            print(f"Error fetching messages: {e}")
+        except Exception:
+            logger.exception("Error fetching messages")
             return []
 
     def list_message_ids(self, query: str = '', max_results: int = 10, mailbox: str = 'inbox') -> List[str]:
@@ -136,8 +138,8 @@ class GmailService:
                 page_token = results.get('nextPageToken')
                 if not page_token:
                     return ids
-        except Exception as e:
-            print(f"Error listing messages: {e}")
+        except Exception:
+            logger.exception("Error listing messages")
             return []
     
     def get_message_metadata(self, message_id: str, mailbox: str) -> Optional[EmailMetadata]:
@@ -175,8 +177,8 @@ class GmailService:
                 size=size,
                 mailbox=mailbox
             )
-        except Exception as e:
-            print(f"Error getting message metadata {message_id}: {e}")
+        except Exception:
+            logger.exception("Error getting message metadata %s", message_id)
             return None
 
     def get_message_metadata_minimal(self, message_id: str, mailbox: str) -> Optional[EmailMetadata]:
@@ -189,6 +191,47 @@ class GmailService:
                 metadataHeaders=['From', 'To', 'Date', 'Subject']
             ).execute()
 
+            return self._parse_minimal_metadata(message, mailbox)
+        except Exception:
+            logger.exception("Error getting minimal metadata %s", message_id)
+            return None
+
+    def fetch_batch_metadata_minimal(self, message_ids: List[str], mailbox: str) -> List[EmailMetadata]:
+        """Fetch metadata for multiple messages using a batch request."""
+        if not message_ids:
+            return []
+
+        results = []
+        
+        def callback(request_id, response, exception):
+            if exception:
+                logger.error("Error in batch request for %s: %s", request_id, exception)
+            else:
+                metadata = self._parse_minimal_metadata(response, mailbox)
+                if metadata:
+                    results.append(metadata)
+
+        batch = self.service.new_batch_http_request(callback=callback)
+        
+        for mid in message_ids:
+            batch.add(self.service.users().messages().get(
+                userId='me',
+                id=mid,
+                format='metadata',
+                metadataHeaders=['From', 'To', 'Date', 'Subject']
+            ), request_id=mid)
+        
+        try:
+            batch.execute()
+        except Exception:
+            logger.exception("Batch execution error")
+            
+        return results
+
+    def _parse_minimal_metadata(self, message: Dict[str, Any], mailbox: str) -> Optional[EmailMetadata]:
+        """Helper to parse raw message dict into EmailMetadata."""
+        try:
+            message_id = message.get('id')
             headers = message.get('payload', {}).get('headers', [])
             header_dict = {h['name']: h['value'] for h in headers}
 
@@ -211,8 +254,8 @@ class GmailService:
                 mailbox=mailbox,
                 date=date
             )
-        except Exception as e:
-            print(f"Error getting minimal metadata {message_id}: {e}")
+        except Exception:
+            logger.exception("Error parsing metadata")
             return None
     
     def get_message_full_text(self, message_id: str) -> str:
@@ -241,8 +284,8 @@ class GmailService:
             text += self._extract_text_from_parts(payload)
             
             return text.lower()
-        except Exception as e:
-            print(f"Error getting full text for {message_id}: {e}")
+        except Exception:
+            logger.exception("Error getting full text for %s", message_id)
             return ''
     
     @staticmethod
@@ -275,8 +318,8 @@ class GmailService:
                 body={'addLabelIds': label_ids}
             ).execute()
             return True
-        except Exception as e:
-            print(f"Error applying labels to {message_id}: {e}")
+        except Exception:
+            logger.exception("Error applying labels to %s", message_id)
             return False
     
     def archive_message(self, message_id: str) -> bool:
@@ -288,8 +331,8 @@ class GmailService:
                 body={'removeLabelIds': ['INBOX']}
             ).execute()
             return True
-        except Exception as e:
-            print(f"Error archiving {message_id}: {e}")
+        except Exception:
+            logger.exception("Error archiving %s", message_id)
             return False
     
     def mark_as_read(self, message_id: str) -> bool:
@@ -301,20 +344,32 @@ class GmailService:
                 body={'removeLabelIds': ['UNREAD']}
             ).execute()
             return True
-        except Exception as e:
-            print(f"Error marking {message_id} as read: {e}")
+        except Exception:
+            logger.exception("Error marking %s as read", message_id)
             return False
     
     def get_labels(self) -> Dict[str, str]:
-        """Get all available labels in the account."""
+        """Get all available labels in the account (Name -> ID)."""
         try:
             results = self.service.users().labels().list(userId='me').execute()
             labels = {}
             for label in results.get('labels', []):
                 labels[label['name']] = label['id']
             return labels
-        except Exception as e:
-            print(f"Error fetching labels: {e}")
+        except Exception:
+            logger.exception("Error fetching labels")
+            return {}
+
+    def get_label_lookup(self) -> Dict[str, str]:
+        """Get mapping of Label ID -> Label Name."""
+        try:
+            results = self.service.users().labels().list(userId='me').execute()
+            lookup = {}
+            for label in results.get('labels', []):
+                lookup[label['id']] = label['name']
+            return lookup
+        except Exception:
+            logger.exception("Error fetching labels for lookup")
             return {}
 
     def create_label(self, label_name: str) -> Optional[str]:
@@ -327,8 +382,8 @@ class GmailService:
         try:
             created_label = self.service.users().labels().create(userId='me', body=label).execute()
             return created_label['id']
-        except Exception as e:
-            print(f"Error creating label: {e}")
+        except Exception:
+            logger.exception("Error creating label")
             return None
     
     def delete_message(self, message_id: str) -> bool:
@@ -339,8 +394,8 @@ class GmailService:
                 id=message_id
             ).execute()
             return True
-        except Exception as e:
-            print(f"Error deleting {message_id}: {e}")
+        except Exception:
+            logger.exception("Error deleting %s", message_id)
             return False
 
     def mark_as_spam(self, message_id: str) -> bool:
@@ -352,8 +407,8 @@ class GmailService:
                 body={'addLabelIds': ['SPAM']}
             ).execute()
             return True
-        except Exception as e:
-            print(f"Error marking {message_id} as spam: {e}")
+        except Exception:
+            logger.exception("Error marking %s as spam", message_id)
             return False
     
     def download_message(self, message_id: str, output_dir: str = 'downloads') -> bool:
@@ -363,8 +418,6 @@ class GmailService:
         """
         import os
         import base64
-        from email.mime.text import MIMEText
-        from email.mime.multipart import MIMEMultipart
         
         try:
             # Create downloads directory if it doesn't exist
@@ -398,8 +451,8 @@ class GmailService:
             with open(filename, 'w', encoding='utf-8') as f:
                 f.write(msg_str)
             
-            print(f"Downloaded email to {filename}")
+            logger.info("Downloaded email to %s", filename)
             return True
-        except Exception as e:
-            print(f"Error downloading {message_id}: {e}")
+        except Exception:
+            logger.exception("Error downloading %s", message_id)
             return False

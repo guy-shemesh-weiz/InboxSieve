@@ -2,22 +2,23 @@
 {% block content %}
   <section class="panel">
     <div class="panel-header">
-      <h1>Preview</h1>
-      <p>Browse cached metadata and run rules on what’s loaded.</p>
+      <h1>Run Rules</h1>
+      <p>Review the impact of your rules on the currently cached emails.</p>
     </div>
     <div class="panel-body">
       <div class="email-toolbar">
         <div class="toolbar-actions">
-          <form action="{{ url_for('run_rules') }}" method="post">
+          <form action="{{ url_for('run_rules') }}" method="post" style="display: inline;">
             <input type="hidden" name="mode" value="dry">
-            <button class="btn btn-muted" type="submit">Dry run rules</button>
+            <button class="btn btn-muted" type="submit">Recalculate</button>
           </form>
-          <form action="{{ url_for('run_rules') }}" method="post">
+          <form action="{{ url_for('run_rules') }}" method="post" style="display: inline;" id="apply-rules-form">
             <input type="hidden" name="mode" value="apply">
-            <button class="btn" type="submit">Apply rules</button>
+            <button class="btn" type="submit" id="apply-btn">Apply rules</button>
           </form>
         </div>
       </div>
+
       {% if run_summary %}
         <div class="run-summary">
           <strong>{{ run_summary.mode | upper }} run:</strong>
@@ -54,7 +55,7 @@
       {% endif %}
       {% if run_results %}
         <div class="run-results">
-          <h2>Run results (top 200)</h2>
+          <h2>Run results</h2>
           <div class="table-wrap">
             <table class="table table-compact table-fixed">
               <thead>
@@ -69,7 +70,7 @@
                   <tr>
                     <td>{{ plan.email_subject }}</td>
                     <td>{{ plan.matched_rule }}</td>
-                    <td>{{ plan.actions | tojson }}</td>
+                    <td>{{ plan.actions | format_actions }}</td>
                   </tr>
                 {% endfor %}
               </tbody>
@@ -79,4 +80,44 @@
       {% endif %}
     </div>
   </section>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const applyForm = document.getElementById('apply-rules-form');
+      const applyBtn = document.getElementById('apply-btn');
+      
+      applyForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        if (!confirm("Are you sure you want to apply these rules? This will modify your emails.")) {
+            return;
+        }
+
+        applyBtn.disabled = true;
+        
+        try {
+            const formData = new FormData(applyForm);
+            const response = await fetch(applyForm.action, {
+                method: 'POST',
+                body: formData
+            });
+            const data = await response.json();
+            
+            if (!data.ok) {
+                alert("Error starting run: " + data.message);
+                applyBtn.disabled = false;
+            } else {
+                // The global status.js will pick up the 'running' state and show the progress bar.
+                // We can optionally redirect or just stay here.
+                // Re-enable button after a bit so they don't double click but can run again later
+                setTimeout(() => { applyBtn.disabled = false; }, 2000);
+            }
+        } catch (err) {
+            console.error(err);
+            alert("Network error.");
+            applyBtn.disabled = false;
+        }
+      });
+    });
+  </script>
 {% endblock %}

@@ -14,8 +14,9 @@
             <input type="hidden" name="direction" value="down">
             <button class="btn btn-muted" type="submit" {% if loop.last %}disabled{% endif %}>▼</button>
           </form>
-          <form class="rule-action rule-delete" action="{{ url_for('delete_rule', rule_index=rule.index) }}" method="post">
-            <button class="btn btn-muted" type="submit">Trash</button>
+          <button class="btn btn-muted rule-edit-btn" type="button" data-rule='{{ rule.raw | tojson }}' data-index="{{ rule.index }}">Edit</button>
+          <form class="rule-action rule-delete" action="{{ url_for('delete_rule', rule_index=rule.index) }}" method="post" onsubmit="return confirm('Are you sure you want to delete this rule?');">
+            <button class="btn btn-muted" type="submit">Delete</button>
           </form>
         </div>
       </td>

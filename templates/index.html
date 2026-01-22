@@ -33,6 +33,59 @@
       <h2>Add rule</h2>
       <p>Keep it tight: one clear intent per rule.</p>
     </div>
+
+    <!-- AI Creator Panel -->
+    <details id="ai-creator-details" style="background: #f0f7ff; border-radius: 12px; margin-bottom: 20px; border: 1px solid #cce3ff; overflow: hidden;">
+      <summary style="padding: 16px; cursor: pointer; font-weight: bold; color: #0056b3; list-style: none; display: flex; align-items: center; gap: 8px;">
+        <span>✨ AI Rules Assistant</span>
+        <span style="font-weight: normal; font-size: 0.9em; color: #666;">(Click to expand)</span>
+      </summary>
+      <div style="padding: 0 16px 16px 16px;">
+        <p style="margin-top: 0;">Describe what you want (e.g., "Find newsletter spam and trash it", "Label bills from last month"). The AI will inspect your email patterns and suggest rules.</p>
+        
+        <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;">
+          {% if not has_ai_key %}
+            <input type="password" id="ai-api-key" placeholder="Enter OpenAI API Key (sk-...)" style="width: 100%; border-color: #ffcc00;">
+          {% endif %}
+          <div style="display: flex; gap: 10px;">
+            <input type="text" id="ai-prompt" placeholder="Describe your criteria..." style="flex: 1;">
+            <button class="btn" type="button" id="ai-generate-btn">Generate</button>
+          </div>
+        </div>
+  
+        <div id="ai-loading" style="display: none; color: var(--muted);">Thinking and analyzing your emails...</div>
+        <div id="ai-error" style="display: none; color: var(--danger);"></div>
+  
+        <div id="ai-results" style="display: none;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+             <h4>Suggestions</h4>
+             <label>
+                <small>Metric:</small>
+                <select id="ai-metric-select" style="padding: 4px; font-size: 12px;">
+                  <option value="count">Count</option>
+                  <option value="bytes">Size (Bytes)</option>
+                  <option value="percent">% of Inbox</option>
+                </select>
+             </label>
+          </div>
+          <table class="table table-compact" style="background: white; border-radius: 8px;">
+            <thead>
+              <tr>
+                <th width="30"></th>
+                <th>Rule Name</th>
+                <th>Logic</th>
+                <th>Impact</th>
+              </tr>
+            </thead>
+            <tbody id="ai-suggestions-body"></tbody>
+          </table>
+          <div style="margin-top: 10px; text-align: right;">
+            <button class="btn" type="button" id="ai-add-selected-btn">Add Selected Rules</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
     <div class="preview-panel">
       <div class="preview-text">
         <h3>Rule impact</h3>
@@ -48,6 +101,7 @@
             <select id="criteria-select">
               <option value="from">Sender domain</option>
               <option value="sender">Sender</option>
+              <option value="subject">Subject</option>
               <option value="has_label">Label</option>
               <option value="to">Recipient domain</option>
               <option value="recipient">Recipient</option>
@@ -71,6 +125,7 @@
       </div>
     </div>
     <form class="form" action="{{ url_for('add_rule') }}" method="post" id="rule-form">
+      <input type="hidden" name="edit_index" id="edit-rule-index" value="-1">
       <div class="grid">
         <label>
           <span>Rule name</span>
@@ -151,5 +206,5 @@
       </div>
     </form>
   </section>
-  <script src="{{ url_for('static', filename='rules.js') }}"></script>
+  <script src="{{ url_for('static', path='rules.js') }}"></script>
 {% endblock %}

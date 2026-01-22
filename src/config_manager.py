@@ -9,20 +9,15 @@ from datetime import datetime
 from typing import List, Dict, Any
 import yaml
 import pandas as pd
+import logging
 
 from src.rule_engine import Rule, EmailMetadata
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigManager:
     """Load and save rule configurations."""
-    
-    LABEL_PRESETS = {
-        "Finance": "💰 Finance",
-        "School": "🎓 School",
-        "Work": "💼 Work",
-        "Receipts": "🧾 Receipts",
-        "Subscriptions": "📬 Subscriptions"
-    }
     
     def __init__(self, config_dir: str = 'config'):
         self.config_dir = config_dir
@@ -40,8 +35,8 @@ class ConfigManager:
         try:
             with open(self.rules_file, 'r') as f:
                 rules_data = yaml.safe_load(f) or {"rules": []}
-        except Exception as e:
-            print(f"Error loading rules: {e}")
+        except Exception:
+            logger.exception("Error loading rules")
             return []
         
         rules = []
@@ -65,8 +60,8 @@ class ConfigManager:
         try:
             with open(self.rules_file, 'w') as f:
                 yaml.dump(rules_data, f, default_flow_style=False)
-        except Exception as e:
-            print(f"Error saving rules: {e}")
+        except Exception:
+            logger.exception("Error saving rules")
     
     def _create_default_rules(self) -> List[Rule]:
         """Create default starter rules."""
@@ -105,8 +100,8 @@ class ConfigManager:
         try:
             with open(self.audit_file, 'a') as f:
                 f.write(json.dumps(log_entry) + '\n')
-        except Exception as e:
-            print(f"Error writing audit log: {e}")
+        except Exception:
+            logger.exception("Error writing audit log")
     
     def get_audit_log(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Read recent audit log entries."""
@@ -121,8 +116,8 @@ class ConfigManager:
                         entries.append(json.loads(line))
                     except json.JSONDecodeError:
                         pass
-        except Exception as e:
-            print(f"Error reading audit log: {e}")
+        except Exception:
+            logger.exception("Error reading audit log")
         
         return entries[-limit:]
     
@@ -132,8 +127,8 @@ class ConfigManager:
         df = pd.DataFrame([e.to_dict() for e in emails])
         try:
             df.to_parquet(self.emails_file, index=False)
-        except Exception as e:
-            print(f"Error saving emails: {e}")
+        except Exception:
+            logger.exception("Error saving emails")
 
     def load_emails(self) -> pd.DataFrame:
         """Load emails from the Parquet cache."""
@@ -142,11 +137,6 @@ class ConfigManager:
         
         try:
             return pd.read_parquet(self.emails_file)
-        except Exception as e:
-            print(f"Error loading emails: {e}")
+        except Exception:
+            logger.exception("Error loading emails")
             return pd.DataFrame()
-
-    @staticmethod
-    def get_label_presets() -> Dict[str, str]:
-        """Return standard label presets."""
-        return ConfigManager.LABEL_PRESETS
