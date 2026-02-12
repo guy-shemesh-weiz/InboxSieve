@@ -4,12 +4,12 @@ Loads/saves rules from YAML, manages audit logs.
 """
 
 import json
-import os
+import logging
+from pathlib import Path
 from datetime import datetime
 from typing import List, Dict, Any
 import yaml
 import pandas as pd
-import logging
 
 from src.rule_engine import Rule, EmailMetadata
 
@@ -20,21 +20,27 @@ class ConfigManager:
     """Load and save rule configurations."""
     
     def __init__(self, config_dir: str = 'config'):
-        self.config_dir = config_dir
-        os.makedirs(config_dir, exist_ok=True)
-        self.rules_file = os.path.join(config_dir, 'rules.yaml')
-        self.audit_file = os.path.join(config_dir, 'audit.log')
-        self.emails_file = os.path.join(config_dir, 'emails.parquet')
-        self.token_file = os.path.join(config_dir, 'token.pickle')
+        self.config_dir = Path(config_dir)
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.rules_file = self.config_dir / 'rules.yaml'
+        self.audit_file = self.config_dir / 'audit.log'
+        self.emails_file = self.config_dir / 'emails.parquet'
+        self.token_file = self.config_dir / 'token.pickle'
+
+    @staticmethod
+    def _as_path(path_value: Any) -> Path:
+        if isinstance(path_value, Path):
+            return path_value
+        return Path(path_value)
     
     def load_rules(self) -> List[Rule]:
         """Load rules from YAML file."""
-        if not os.path.exists(self.rules_file):
+        rules_file = self._as_path(self.rules_file)
+        if not rules_file.exists():
             return self._create_default_rules()
         
         try:
-            with open(self.rules_file, 'r') as f:
-                rules_data = yaml.safe_load(f) or {"rules": []}
+            rules_data = yaml.safe_load(rules_file.read_text(encoding="utf-8")) or {"rules": []}
         except Exception:
             logger.exception("Error loading rules")
             return []
@@ -56,10 +62,12 @@ class ConfigManager:
             'rules': [r.to_dict() for r in rules]
         }
         
-        os.makedirs(self.config_dir, exist_ok=True)
+        config_dir = self._as_path(self.config_dir)
+        rules_file = self._as_path(self.rules_file)
+        config_dir.mkdir(parents=True, exist_ok=True)
         try:
-            with open(self.rules_file, 'w') as f:
-                yaml.dump(rules_data, f, default_flow_style=False)
+            rules_text = yaml.safe_dump(rules_data, default_flow_style=False, sort_keys=False)
+            rules_file.write_text(rules_text, encoding="utf-8")
         except Exception:
             logger.exception("Error saving rules")
     
@@ -96,21 +104,24 @@ class ConfigManager:
             "dry_run": action_plan.get("dry_run", True)
         }
         
-        os.makedirs(self.config_dir, exist_ok=True)
+        config_dir = self._as_path(self.config_dir)
+        audit_file = self._as_path(self.audit_file)
+        config_dir.mkdir(parents=True, exist_ok=True)
         try:
-            with open(self.audit_file, 'a') as f:
+            with audit_file.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(log_entry) + '\n')
         except Exception:
             logger.exception("Error writing audit log")
     
     def get_audit_log(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Read recent audit log entries."""
-        if not os.path.exists(self.audit_file):
+        audit_file = self._as_path(self.audit_file)
+        if not audit_file.exists():
             return []
         
         entries = []
         try:
-            with open(self.audit_file, 'r') as f:
+            with audit_file.open("r", encoding="utf-8") as f:
                 for line in f:
                     try:
                         entries.append(json.loads(line))
@@ -123,20 +134,23 @@ class ConfigManager:
     
     def save_emails(self, emails: List[EmailMetadata]):
         """Save fetched emails to a Parquet file."""
-        os.makedirs(self.config_dir, exist_ok=True)
+        config_dir = self._as_path(self.config_dir)
+        emails_file = self._as_path(self.emails_file)
+        config_dir.mkdir(parents=True, exist_ok=True)
         df = pd.DataFrame([e.to_dict() for e in emails])
         try:
-            df.to_parquet(self.emails_file, index=False)
+            df.to_parquet(str(emails_file), index=False)
         except Exception:
             logger.exception("Error saving emails")
 
     def load_emails(self) -> pd.DataFrame:
         """Load emails from the Parquet cache."""
-        if not os.path.exists(self.emails_file):
+        emails_file = self._as_path(self.emails_file)
+        if not emails_file.exists():
             return pd.DataFrame()
         
         try:
-            return pd.read_parquet(self.emails_file)
+            return pd.read_parquet(str(emails_file))
         except Exception:
             logger.exception("Error loading emails")
             return pd.DataFrame()

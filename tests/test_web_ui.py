@@ -1,13 +1,14 @@
 import os
 import shutil
 import tempfile
+from pathlib import Path
 import pytest
 import httpx
 
 # Import app and config_manager from src.web_app
 # We need to patch config_manager BEFORE importing app if it initializes things at module level,
 # but here we can just patch the instance used in the app.
-from src.web_app import app, config_manager, live_emails
+from src.web_app import app, config_manager, live_emails, live_emails_lock, _get_refresh_state, _background_refresh
 
 @pytest.fixture
 def mock_env():
@@ -21,17 +22,17 @@ def mock_env():
     original_emails_file = config_manager.emails_file
     original_audit_file = getattr(config_manager, "audit_file", None)
     original_env_flag = os.environ.get("INBOXSIEVE_DISABLE_AUTO_REFRESH")
+    tmp_path = Path(tmp_dir)
     
     config_manager.config_dir = tmp_dir
-    config_manager.rules_file = os.path.join(tmp_dir, "rules.yaml")
-    config_manager.emails_file = os.path.join(tmp_dir, "emails.parquet")
-    config_manager.audit_file = os.path.join(tmp_dir, "audit.log")
-    config_manager.token_file = os.path.join(tmp_dir, "token.json")
+    config_manager.rules_file = str(tmp_path / "rules.yaml")
+    config_manager.emails_file = str(tmp_path / "emails.parquet")
+    config_manager.audit_file = str(tmp_path / "audit.log")
+    config_manager.token_file = str(tmp_path / "token.json")
     os.environ["INBOXSIEVE_DISABLE_AUTO_REFRESH"] = "1"
     
     # Create dummy token file to simulate logged-in state
-    with open(config_manager.token_file, "w") as f:
-        f.write("{}")
+    Path(config_manager.token_file).write_text("{}", encoding="utf-8")
         
     yield
     
@@ -68,10 +69,85 @@ async def test_index_loads(client_fixture):
 @pytest.mark.anyio
 async def test_login_redirect(client_fixture):
     # Remove token file to simulate logged out
-    os.remove(config_manager.token_file)
+    Path(config_manager.token_file).unlink()
     response = await client_fixture.get("/", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "/login"
+
+@pytest.mark.anyio
+async def test_login_page_loads(client_fixture):
+    Path(config_manager.token_file).unlink()
+    response = await client_fixture.get("/login")
+    assert response.status_code == 200
+    assert 'action="http://testserver/login"' in response.text
+
+@pytest.mark.anyio
+async def test_login_page_redirects_in_mock_mode(client_fixture):
+    from unittest.mock import patch
+
+    Path(config_manager.token_file).unlink()
+    with patch("src.app_context.is_mock_mode", True):
+        response = await client_fixture.get("/login", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/"
+
+@pytest.mark.anyio
+async def test_login_post_clears_cached_data(client_fixture):
+    from src.rule_engine import EmailMetadata
+    from unittest.mock import patch
+
+    dummy_email = EmailMetadata(
+        id="mock_123",
+        sender="mock@example.com",
+        recipients=["me@me.com"],
+        subject="Mock message",
+        body_snippet="from mock",
+        labels=["INBOX"],
+        date="2023-01-01",
+    )
+
+    config_manager.save_emails([dummy_email])
+    with live_emails_lock:
+        live_emails[dummy_email.id] = dummy_email
+
+    with patch("src.web_app.get_gmail_service", return_value=object()), patch(
+        "src.web_app._kickoff_initial_refresh"
+    ) as kickoff_mock:
+        response = await client_fixture.post("/login", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert _get_refresh_state()["total_cached"] == 0
+    with live_emails_lock:
+        assert live_emails == {}
+    assert config_manager.load_emails().empty
+    kickoff_mock.assert_called_once()
+
+def test_mock_refresh_clears_existing_cache(mock_env):
+    from unittest.mock import patch
+    from src.rule_engine import EmailMetadata
+
+    stale_email = EmailMetadata(
+        id="stale_cached_id",
+        sender="old@example.com",
+        recipients=["me@me.com"],
+        subject="Old cached",
+        body_snippet="old",
+        labels=["INBOX"],
+        date="2023-01-01",
+    )
+    config_manager.save_emails([stale_email])
+    with live_emails_lock:
+        live_emails[stale_email.id] = stale_email
+
+    with patch("src.app_context.is_mock_mode", True):
+        _background_refresh(query="", mailbox="inbox", max_results=5)
+
+    df = config_manager.load_emails()
+    assert len(df) == 5
+    assert "stale_cached_id" not in set(df["id"])
+    with live_emails_lock:
+        assert "stale_cached_id" not in live_emails
 
 @pytest.mark.anyio
 async def test_add_rule(client_fixture):

@@ -14,7 +14,7 @@
         <span class="brand-sub">Slim Gmail rules console</span>
       </a>
       <nav class="nav">
-        {% if request.endpoint != 'login' %}
+        {% if request.endpoint != 'login_page' %}
           <a href="{{ url_for('index') }}">Rules</a>
           <a href="{{ url_for('emails') }}">Run Rules</a>
           <a href="{{ url_for('manage') }}">Manage</a>

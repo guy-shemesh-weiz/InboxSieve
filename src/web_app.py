@@ -6,6 +6,7 @@ import time
 import signal
 from typing import Dict, Any, List
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, Request
@@ -17,8 +18,9 @@ from jinja2 import pass_context
 
 from src.config_manager import ConfigManager
 from src.rule_engine import Rule, RuleEngine, EmailMetadata
-from src.gmail_service import GmailService
+from src.gmail_service import get_gmail_service
 from src.ai_service import AIService
+import src.app_context as app_context
 
 # --- Helpers ---
 
@@ -108,6 +110,12 @@ def _normalize_list(entries: Any) -> List[Any]:
             return [entries]
     return [entries]
 
+
+def _as_path(path_value: Any) -> Path:
+    if isinstance(path_value, Path):
+        return path_value
+    return Path(path_value)
+
 def _apply_condition(df: "pd.DataFrame", condition_type: str, condition_value: Any) -> "pd.Series":
     if condition_type == "from":
         return df["sender"].fillna("").apply(lambda val: _match_pattern(str(val), condition_value))
@@ -150,7 +158,7 @@ def _extract_domain(value: str) -> str:
 def _explode_list_column(df: "pd.DataFrame", column: str) -> "pd.Series":
     return df[column].fillna("").apply(_normalize_list).explode()
 
-def _breakdown(df: "pd.DataFrame", criterion: str, limit: int = 1000) -> List[Dict[str, Any]]:
+def _breakdown(df: "pd.DataFrame", criterion: str) -> List[Dict[str, Any]]:
     if df.empty:
         return []
     if criterion == "from":
@@ -315,6 +323,42 @@ def _add_live_email(metadata: EmailMetadata):
         live_dirty_count += 1
     _flush_live_emails()
 
+
+def _clear_cached_email_state():
+    global live_dirty_count, last_flush_time
+
+    with live_emails_lock:
+        live_emails.clear()
+        live_dirty_count = 0
+        last_flush_time = time.time()
+
+    config_manager.save_emails([])
+    _set_refresh_state(
+        running=False,
+        started_at=None,
+        finished_at=time.time(),
+        status="idle",
+        mailbox=None,
+        query="",
+        max_results=0,
+        total_expected=0,
+        fetched=0,
+        total_cached=0,
+        error=None,
+    )
+    _set_run_state(
+        running=False,
+        status="idle",
+        started_at=None,
+        finished_at=None,
+        total=0,
+        processed=0,
+        success=0,
+        failed=0,
+        current_action="",
+        error=None,
+    )
+
 def _calculate_plans_and_stats(df, mode="dry"):
     if df.empty:
         return [], [], {"mode": mode, "matched": 0, "total": 0}
@@ -356,7 +400,10 @@ def _calculate_plans_and_stats(df, mode="dry"):
 
 def _background_refresh(query: str, mailbox: str, max_results: int):
     refresh_cancel_event.clear()
-    _load_live_emails()
+    if app_context.is_mock_enabled():
+        _clear_cached_email_state()
+    else:
+        _load_live_emails()
     current_df = _get_live_df()
     unique_ids = set(current_df["id"].tolist()) if not current_df.empty else set()
     _set_refresh_state(
@@ -373,9 +420,11 @@ def _background_refresh(query: str, mailbox: str, max_results: int):
         error=None,
     )
     try:
-        gmail_service = GmailService(
-            credentials_file=config_manager.config_dir + "/credentials.json",
-            token_file=config_manager.token_file,
+        config_dir = _as_path(config_manager.config_dir)
+        token_file = _as_path(config_manager.token_file)
+        gmail_service = get_gmail_service(
+            credentials_file=str(config_dir / "credentials.json"),
+            token_file=str(token_file),
         )
         label_map = gmail_service.get_label_lookup()
 
@@ -486,9 +535,11 @@ def _background_run_rules(df: pd.DataFrame):
              _set_run_state(running=False, status="completed", current_action="No actions to apply", finished_at=time.time())
              return
 
-        gmail_service = GmailService(
-            credentials_file=config_manager.config_dir + "/credentials.json",
-            token_file=config_manager.token_file,
+        config_dir = _as_path(config_manager.config_dir)
+        token_file = _as_path(config_manager.token_file)
+        gmail_service = get_gmail_service(
+            credentials_file=str(config_dir / "credentials.json"),
+            token_file=str(token_file),
         )
         labels = gmail_service.get_labels()
         
@@ -558,13 +609,13 @@ def _get_rules_view():
             "actions": _format_actions([a.to_dict() for a in rule.actions]),
             "raw": rule.to_dict()
         })
-    return rules_view, {}
+    return rules_view
 
 def _kickoff_initial_refresh():
     if os.environ.get("INBOXSIEVE_DISABLE_AUTO_REFRESH"):
         return
-    # Don't auto-start if not logged in
-    if not os.path.exists(config_manager.token_file):
+    # Don't auto-start if not logged in, unless in mock mode
+    if not _as_path(config_manager.token_file).exists() and not app_context.is_mock_enabled():
         return
 
     state = _get_refresh_state()
@@ -594,13 +645,13 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 # Static files
-base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-template_dir = os.path.join(base_dir, "templates")
-static_dir = os.path.join(base_dir, "static")
-app.mount("/static", StaticFiles(directory=static_dir), name="static")
+base_dir = Path(__file__).resolve().parent.parent
+template_dir = base_dir / "templates"
+static_dir = base_dir / "static"
+app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 # Templates
-templates = Jinja2Templates(directory=template_dir)
+templates = Jinja2Templates(directory=str(template_dir))
 templates.env.filters["format_actions"] = _format_actions
 
 # Middleware
@@ -624,6 +675,31 @@ def get_flashed_messages(context, with_categories: bool = False):
 
 templates.env.globals["get_flashed_messages"] = get_flashed_messages
 
+
+def _template_context(**extra: Any) -> Dict[str, Any]:
+    context = {
+        "global_refresh_state": _get_refresh_state(),
+        "global_run_state": _get_run_state(),
+        "is_mock_mode": app_context.is_mock_enabled(),
+    }
+    context.update(extra)
+    return context
+
+
+def _render_index_template(request: Request, form_data: Any = None):
+    rules_view = _get_rules_view()
+    has_ai_key = bool(os.environ.get("OPENAI_API_KEY"))
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context=_template_context(
+            rules=rules_view,
+            presets={},
+            form_data=form_data or {},
+            has_ai_key=has_ai_key,
+        ),
+    )
+
 # --- Routes ---
 
 @app.middleware("http")
@@ -632,49 +708,46 @@ async def check_login(request: Request, call_next):
     if request.url.path.startswith("/static") or request.url.path == "/login" or request.url.path == "/logout":
         return await call_next(request)
     
-    if not os.path.exists(config_manager.token_file):
+    if app_context.is_mock_enabled():
+        return await call_next(request)
+    
+    if not _as_path(config_manager.token_file).exists():
         return RedirectResponse(url="/login")
         
     return await call_next(request)
 
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    rules_view, _ = _get_rules_view()
-    has_ai_key = bool(os.environ.get("OPENAI_API_KEY"))
-    return templates.TemplateResponse(
-        request=request,
-        name="index.html",
-        context={
-            "rules": rules_view,
-            "presets": {},
-            "form_data": {},
-            "has_ai_key": has_ai_key,
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
-    )
+    return _render_index_template(request)
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    if os.path.exists(config_manager.token_file):
+    if app_context.is_mock_enabled():
+        return RedirectResponse(url="/")
+    if _as_path(config_manager.token_file).exists():
          return RedirectResponse(url="/")
+
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
+        context=_template_context(),
     )
 
 @app.post("/login")
 async def login_post(request: Request):
     try:
         # Force interactive login
-        GmailService(
-            credentials_file=config_manager.config_dir + "/credentials.json",
-            token_file=config_manager.token_file
+        config_dir = _as_path(config_manager.config_dir)
+        token_file = _as_path(config_manager.token_file)
+        get_gmail_service(
+            credentials_file=str(config_dir / "credentials.json"),
+            token_file=str(token_file),
         )
+
+        # Any existing cache may come from previous mock-mode sessions.
+        # Reset local runtime/cache state right after a successful connection.
+        _clear_cached_email_state()
+        _kickoff_initial_refresh()
         return RedirectResponse(url="/", status_code=303)
     except Exception as e:
         flash(request, f"Login failed: {e}", "error")
@@ -684,16 +757,14 @@ async def login_post(request: Request):
 async def logout(request: Request):
     if _get_refresh_state().get("running"):
          refresh_cancel_event.set()
-         
-    # Clear cache on logout
-    with live_emails_lock:
-        live_emails.clear()
-    config_manager.save_emails([])
-    _set_refresh_state(total_cached=0)
 
-    if os.path.exists(config_manager.token_file):
+    # Clear cache on logout
+    _clear_cached_email_state()
+
+    token_file = _as_path(config_manager.token_file)
+    if token_file.exists():
         try:
-            os.remove(config_manager.token_file)
+            token_file.unlink()
         except OSError:
             pass
         
@@ -710,56 +781,17 @@ async def add_rule(request: Request):
 
     if not name:
         flash(request, "Rule name is required.", "error")
-        rules_view, _ = _get_rules_view()
-        has_ai_key = bool(os.environ.get("OPENAI_API_KEY"))
-        return templates.TemplateResponse(
-            request=request,
-            name="index.html",
-            context={
-                "rules": rules_view, 
-                "presets": {}, 
-                "form_data": form_data,
-                "has_ai_key": has_ai_key,
-                "global_refresh_state": _get_refresh_state(),
-                "global_run_state": _get_run_state()
-            }
-        )
+        return _render_index_template(request, form_data=form_data)
     
     # Validation logic simplified for brevity, assuming generic validation passed or handled
     # The original flask logic had validation checks that re-rendered the template.
     # FastAPI can do this too, but for direct port we keep it simple or redirect.
     if not conditions:
         flash(request, "Add at least one condition.", "error")
-        rules_view, _ = _get_rules_view()
-        has_ai_key = bool(os.environ.get("OPENAI_API_KEY"))
-        return templates.TemplateResponse(
-            request=request,
-            name="index.html",
-            context={
-                "rules": rules_view, 
-                "presets": {}, 
-                "form_data": form_data,
-                "has_ai_key": has_ai_key,
-                "global_refresh_state": _get_refresh_state(),
-                "global_run_state": _get_run_state()
-            }
-        )
+        return _render_index_template(request, form_data=form_data)
     if not actions:
         flash(request, "Add at least one action.", "error")
-        rules_view, _ = _get_rules_view()
-        has_ai_key = bool(os.environ.get("OPENAI_API_KEY"))
-        return templates.TemplateResponse(
-            request=request,
-            name="index.html",
-            context={
-                "rules": rules_view, 
-                "presets": {}, 
-                "form_data": form_data,
-                "has_ai_key": has_ai_key,
-                "global_refresh_state": _get_refresh_state(),
-                "global_run_state": _get_run_state()
-            }
-        )
+        return _render_index_template(request, form_data=form_data)
 
     rules = config_manager.load_rules()
     new_rule = Rule(name=name, conditions=conditions, actions=actions)
@@ -810,11 +842,7 @@ async def audit(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="audit.html",
-        context={
-            "entries": entries,
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
+        context=_template_context(entries=entries),
     )
 
 @app.get("/emails", response_class=HTMLResponse)
@@ -832,15 +860,13 @@ async def emails(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="emails.html",
-        context={
-            "records": records, 
-            "columns": columns, 
-            "run_results": run_results, 
-            "run_summary": run_summary,
-            "run_stats": run_stats,
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
+        context=_template_context(
+            records=records,
+            columns=columns,
+            run_results=run_results,
+            run_summary=run_summary,
+            run_stats=run_stats,
+        ),
     )
 
 @app.get("/manage", response_class=HTMLResponse)
@@ -848,13 +874,11 @@ async def manage(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="manage.html",
-        context={
-            "run_results": [], 
-            "run_summary": None, 
-            "refresh_state": _get_refresh_state(),
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
+        context=_template_context(
+            run_results=[],
+            run_summary=None,
+            refresh_state=_get_refresh_state(),
+        ),
     )
 
 @app.post("/emails/refresh")
@@ -910,10 +934,7 @@ async def stop_refresh():
 
 @app.post("/emails/clear")
 async def clear_cache(request: Request):
-    with live_emails_lock:
-        live_emails.clear()
-    config_manager.save_emails([])
-    _set_refresh_state(total_cached=0)
+    _clear_cached_email_state()
     flash(request, "Cache cleared. Start refresh to pull from Gmail.", "success")
     return RedirectResponse(url="/manage", status_code=303)
 
@@ -951,13 +972,11 @@ async def run_rules(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="emails.html",
-        context={
-            "run_results": run_results,
-            "run_summary": run_summary,
-            "run_stats": run_stats,
-            "global_refresh_state": _get_refresh_state(),
-            "global_run_state": _get_run_state()
-        }
+        context=_template_context(
+            run_results=run_results,
+            run_summary=run_summary,
+            run_stats=run_stats,
+        ),
     )
 
 @app.get("/emails/run/status")

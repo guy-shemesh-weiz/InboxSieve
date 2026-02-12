@@ -41,10 +41,21 @@ source venv/bin/activate
 python main.py  # opens http://127.0.0.1:5000 by default
 ```
 
+### Mock Mode
+
+If you don't have Gmail credentials, you can run the app in simulation mode using the `--mock` flag. This uses generated fake data and logs actions without contacting Google APIs.
+
+```bash
+python main.py --mock
+```
+
+If neither credentials nor the `--mock` flag are present, the application will fail to start.
+
 Environment:
 - `INBOXSIEVE_HOST` and `INBOXSIEVE_PORT` override the listen address/port.
 
 On startup InboxSieve begins a background metadata refresh (Inbox + Sent, all results). You can change the query/mailbox/max results and restart or stop the refresh from **Manage**.
+After a successful Google login, InboxSieve clears local cache and immediately kicks off a fresh background refresh.
 
 ## Using the UI
 
@@ -64,6 +75,7 @@ pytest -q
 
 ## Notes
 
+- In mock mode, cached metadata is cleared before refresh starts, so mock data does not accumulate across restarts.
 - Clearing cache removes local metadata; start a refresh afterward to repopulate.
 - The app writes download attachments and message bodies to `downloads/`.
 - If you see Gmail permission errors, re-authorize with scopes that include modify/trash/spam. Test with dry-run first when adjusting scopes.

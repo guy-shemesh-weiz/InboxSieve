@@ -3,15 +3,19 @@ Gmail API service for fetching messages and applying rules.
 Handles OAuth2 authentication and Gmail API interactions.
 """
 
-import os
 import pickle
-from typing import List, Optional, Dict, Any
 import logging
+import base64
+from pathlib import Path
+from typing import List, Optional, Dict, Any
+
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient import discovery
 
 from src.rule_engine import EmailMetadata
+from src.mock_gmail_service import MockGmailService
+import src.app_context
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +29,8 @@ class GmailService:
     SCOPES = ['https://www.googleapis.com/auth/gmail.modify']
     
     def __init__(self, credentials_file: str = 'config/credentials.json', token_file: str = 'config/token.pickle'):
-        self.credentials_file = credentials_file
-        self.token_file = token_file
+        self.credentials_file = Path(credentials_file)
+        self.token_file = Path(token_file)
         self.service = None
         self.authenticate()
     
@@ -35,22 +39,20 @@ class GmailService:
         creds = None
         
         # Load saved token if available
-        if os.path.exists(self.token_file):
-            with open(self.token_file, 'rb') as token:
-                creds = pickle.load(token)
+        if self.token_file.exists():
+            creds = pickle.loads(self.token_file.read_bytes())
         
         # Refresh or create new credentials
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         elif not creds or not creds.valid:
-            if os.path.exists(self.credentials_file):
+            if self.credentials_file.exists():
                 flow = InstalledAppFlow.from_client_secrets_file(
-                    self.credentials_file, self.SCOPES)
+                    str(self.credentials_file), self.SCOPES)
                 creds = flow.run_local_server(port=0)
                 
                 # Save token for next run
-                with open(self.token_file, 'wb') as token:
-                    pickle.dump(creds, token)
+                self.token_file.write_bytes(pickle.dumps(creds))
             else:
                 raise FileNotFoundError(
                     f"Credentials file not found: {self.credentials_file}\n"
@@ -302,7 +304,6 @@ class GmailService:
             mime_type = payload.get('mimeType', '')
             if 'text/plain' in mime_type or 'text/html' in mime_type:
                 if 'data' in payload.get('body', {}):
-                    import base64
                     data = payload['body']['data']
                     text = base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
                     part_list.append(text)
@@ -311,51 +312,20 @@ class GmailService:
     
     def apply_labels(self, message_id: str, label_ids: List[str]) -> bool:
         """Add labels to a message."""
-        try:
-            self.service.users().messages().modify(
-                userId='me',
-                id=message_id,
-                body={'addLabelIds': label_ids}
-            ).execute()
-            return True
-        except Exception:
-            logger.exception("Error applying labels to %s", message_id)
-            return False
+        return self._modify_message(message_id, add_label_ids=label_ids)
     
     def archive_message(self, message_id: str) -> bool:
         """Archive a message (remove from INBOX)."""
-        try:
-            self.service.users().messages().modify(
-                userId='me',
-                id=message_id,
-                body={'removeLabelIds': ['INBOX']}
-            ).execute()
-            return True
-        except Exception:
-            logger.exception("Error archiving %s", message_id)
-            return False
+        return self._modify_message(message_id, remove_label_ids=["INBOX"])
     
     def mark_as_read(self, message_id: str) -> bool:
         """Mark message as read."""
-        try:
-            self.service.users().messages().modify(
-                userId='me',
-                id=message_id,
-                body={'removeLabelIds': ['UNREAD']}
-            ).execute()
-            return True
-        except Exception:
-            logger.exception("Error marking %s as read", message_id)
-            return False
+        return self._modify_message(message_id, remove_label_ids=["UNREAD"])
     
     def get_labels(self) -> Dict[str, str]:
         """Get all available labels in the account (Name -> ID)."""
         try:
-            results = self.service.users().labels().list(userId='me').execute()
-            labels = {}
-            for label in results.get('labels', []):
-                labels[label['name']] = label['id']
-            return labels
+            return {label["name"]: label["id"] for label in self._list_labels()}
         except Exception:
             logger.exception("Error fetching labels")
             return {}
@@ -363,11 +333,7 @@ class GmailService:
     def get_label_lookup(self) -> Dict[str, str]:
         """Get mapping of Label ID -> Label Name."""
         try:
-            results = self.service.users().labels().list(userId='me').execute()
-            lookup = {}
-            for label in results.get('labels', []):
-                lookup[label['id']] = label['name']
-            return lookup
+            return {label["id"]: label["name"] for label in self._list_labels()}
         except Exception:
             logger.exception("Error fetching labels for lookup")
             return {}
@@ -400,28 +366,16 @@ class GmailService:
 
     def mark_as_spam(self, message_id: str) -> bool:
         """Move a message to Spam (adds SPAM label)."""
-        try:
-            self.service.users().messages().modify(
-                userId='me',
-                id=message_id,
-                body={'addLabelIds': ['SPAM']}
-            ).execute()
-            return True
-        except Exception:
-            logger.exception("Error marking %s as spam", message_id)
-            return False
+        return self._modify_message(message_id, add_label_ids=["SPAM"])
     
     def download_message(self, message_id: str, output_dir: str = 'downloads') -> bool:
         """
         Download a message to local file system.
         Saves as .eml file (standard email format).
         """
-        import os
-        import base64
-        
         try:
-            # Create downloads directory if it doesn't exist
-            os.makedirs(output_dir, exist_ok=True)
+            output_path = Path(output_dir)
+            output_path.mkdir(parents=True, exist_ok=True)
             
             # Fetch the full message
             message = self.service.users().messages().get(
@@ -447,12 +401,47 @@ class GmailService:
             msg_str = base64.urlsafe_b64decode(message['raw']).decode('utf-8')
             
             # Save to file
-            filename = f"{output_dir}/{sender}_{subject}_{message_id}.eml"
-            with open(filename, 'w', encoding='utf-8') as f:
-                f.write(msg_str)
+            filename = output_path / f"{sender}_{subject}_{message_id}.eml"
+            filename.write_text(msg_str, encoding="utf-8")
             
             logger.info("Downloaded email to %s", filename)
             return True
         except Exception:
             logger.exception("Error downloading %s", message_id)
             return False
+
+    def _list_labels(self) -> List[Dict[str, str]]:
+        results = self.service.users().labels().list(userId="me").execute()
+        return results.get("labels", [])
+
+    def _modify_message(
+        self,
+        message_id: str,
+        *,
+        add_label_ids: Optional[List[str]] = None,
+        remove_label_ids: Optional[List[str]] = None,
+    ) -> bool:
+        body: Dict[str, List[str]] = {}
+        if add_label_ids:
+            body["addLabelIds"] = add_label_ids
+        if remove_label_ids:
+            body["removeLabelIds"] = remove_label_ids
+
+        if not body:
+            return True
+
+        try:
+            self.service.users().messages().modify(
+                userId="me",
+                id=message_id,
+                body=body,
+            ).execute()
+            return True
+        except Exception:
+            logger.exception("Error modifying labels for %s", message_id)
+            return False
+
+def get_gmail_service(credentials_file: str = 'config/credentials.json', token_file: str = 'config/token.pickle'):
+    if src.app_context.is_mock_enabled():
+        return MockGmailService(credentials_file, token_file)
+    return GmailService(credentials_file, token_file)
