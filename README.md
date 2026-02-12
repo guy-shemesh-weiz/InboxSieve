@@ -9,7 +9,7 @@ InboxSieve is a lightweight Gmail organizer with a slim web UI and Python backen
 - Interactive pie/filters to explore cached email (sender, recipient, label, mailbox, size buckets).
 - Rule builder with multiple conditions and actions; ordering controls with refresh to keep the list in sync.
 - Dry-run preview with per-rule stats (count/percent/bytes) before applying.
-- **AI Rules Creator**: Generate rule suggestions based on a natural language description (uses OpenAI ChatGPT).
+- **:sparkles:AI Rules Creator**: Generate rule suggestions based on a natural language description (uses OpenAI ChatGPT).
 - Actions: label, archive, mark read, download, trash (move to Gmail Trash), spam (move to Spam). Trash and Spam are mutually exclusive.
 - Rule data stored in `config/rules.yaml`; cached metadata stored in `config/emails.parquet`; actions logged to `config/audit.log`.
 
